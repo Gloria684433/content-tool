@@ -1,0 +1,319 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>内容标注工具 v2</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: "PingFang SC", "Microsoft YaHei", sans-serif; background: #f4f4f8; color: #333; padding: 24px; max-width: 860px; margin: 0 auto; }
+  h1 { font-size: 20px; margin-bottom: 6px; }
+  .sub { font-size: 13px; color: #888; margin-bottom: 20px; }
+  .card { background: #fff; border-radius: 10px; padding: 20px; margin-bottom: 16px; box-shadow: 0 1px 4px rgba(0,0,0,.07); }
+  label { font-size: 13px; color: #666; display: block; margin-bottom: 6px; font-weight: 500; }
+  textarea { width: 100%; border: 1px solid #ddd; border-radius: 6px; padding: 10px 12px; font-size: 14px; font-family: inherit; outline: none; min-height: 160px; resize: vertical; line-height: 1.8; transition: border .2s; }
+  textarea:focus { border-color: #6c63ff; }
+  .btn-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  button.primary { background: #6c63ff; color: #fff; border: none; border-radius: 6px; padding: 10px 28px; font-size: 15px; cursor: pointer; transition: background .2s; }
+  button.primary:hover { background: #574fd6; }
+  button.primary:disabled { background: #aaa; cursor: not-allowed; }
+  .status { font-size: 13px; color: #666; }
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid #ccc; border-top-color: #6c63ff; border-radius: 50%; animation: spin .7s linear infinite; vertical-align: middle; margin-right: 4px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .result-header { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .result-title { font-size: 13px; font-weight: 600; color: #444; }
+  .badge { font-size: 11px; padding: 2px 8px; border-radius: 20px; font-weight: 500; }
+  .badge-a { background: #fff3cd; color: #856404; }
+  .badge-c { background: #d1e7dd; color: #0f5132; }
+  .badge-t { background: #cfe2ff; color: #084298; }
+  .result-box { background: #fafafa; border: 1px solid #eee; border-radius: 6px; padding: 14px 16px; font-size: 14px; line-height: 1.9; min-height: 60px; white-space: pre-wrap; word-break: break-word; }
+  .result-box mark { background: #fff0f0; text-decoration: underline wavy #e53935; color: #c62828; font-weight: 500; border-radius: 2px; }
+  .copy-btn { margin-left: auto; background: none; border: 1px solid #ddd; color: #666; padding: 3px 10px; font-size: 12px; border-radius: 4px; cursor: pointer; }
+  .copy-btn:hover { background: #f0f0f0; }
+  #results { display: none; }
+  .tip { font-size: 12px; color: #aaa; margin-top: 8px; line-height: 1.6; }
+  .stats { font-size: 12px; color: #888; margin-top: 8px; }
+  .stats span { background: #f0eeff; color: #6c63ff; padding: 2px 8px; border-radius: 10px; margin-right: 6px; }
+  .mode-row { display: flex; gap: 12px; margin-bottom: 14px; flex-wrap: wrap; }
+  .mode-btn { border: 1px solid #ddd; background: #fff; border-radius: 6px; padding: 6px 14px; font-size: 13px; cursor: pointer; transition: all .15s; }
+  .mode-btn.active { border-color: #6c63ff; background: #f0eeff; color: #6c63ff; font-weight: 600; }
+</style>
+</head>
+<body>
+<h1>📄 内容标注工具</h1>
+<p class="sub">Claude 语义标注 + Google Translate 翻译</p>
+
+<div class="card">
+  <label>翻译目标语言</label>
+  <div class="mode-row">
+    <button class="mode-btn active" onclick="setLang(this,'zh')">中文</button>
+    <button class="mode-btn" onclick="setLang(this,'en')">英文</button>
+    <button class="mode-btn" onclick="setLang(this,'ja')">日文</button>
+    <button class="mode-btn" onclick="setLang(this,'ko')">韩文</button>
+  </div>
+  <label>输入原文</label>
+  <textarea id="inputText" placeholder="粘贴需要处理的文章内容（中文或英文均可）…"></textarea>
+  <p class="tip">标注与翻译均由 Claude 完成，语义理解准确，可识别隐晦描写。直接双击打开使用，无需任何配置。</p>
+</div>
+
+<div class="card">
+  <div class="btn-row">
+    <button class="primary" id="runBtn" onclick="run()">开始处理</button>
+    <span class="status" id="status"></span>
+  </div>
+</div>
+
+<div id="results">
+  <div id="cardAnnotated" class="card">
+    <div class="result-header">
+      <span class="result-title">原文标注版</span>
+      <span class="badge badge-a">红色波浪线 = 敏感内容</span>
+      <button class="copy-btn" onclick="copyBox('annotatedBox')">复制</button>
+    </div>
+    <div class="result-box" id="annotatedBox"></div>
+    <div class="stats" id="statsBox"></div>
+  </div>
+
+  <div id="cardClean" class="card">
+    <div class="result-header">
+      <span class="result-title">纯净版</span>
+      <span class="badge badge-c">敏感内容已替换为 [***]</span>
+      <button class="copy-btn" onclick="copyBox('cleanBox')">复制</button>
+    </div>
+    <div class="result-box" id="cleanBox"></div>
+  </div>
+
+  <div class="card">
+    <div class="result-header">
+      <span class="result-title" id="translateTitle">翻译版（原文直译，敏感词保留原文）</span>
+      <span class="badge badge-t" id="langBadge2">→ 中文</span>
+      <button class="copy-btn" onclick="copyBox('translatedRawBox')">复制</button>
+    </div>
+    <div class="result-box" id="translatedRawBox">翻译中…</div>
+  </div>
+</div>
+
+<script>
+const API_KEY = 'sk-ant-oat01-18cc50dd96d23f4d04d20a2e7ec010e3da5f19bb7b3a708dfb9fdee9e13aa587';
+const API_URL = 'https://gaccode.com/claudecode/v1/messages';
+
+let targetLang = 'zh';
+const langNames = { zh: '中文', en: '英文', ja: '日文', ko: '韩文' };
+const langCodes = { zh: 'zh-CN', en: 'en', ja: 'ja', ko: 'ko' };
+
+function setLang(btn, lang) {
+  document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+  btn.classList.add('active');
+  targetLang = lang;
+}
+
+// ── 调用 Claude API ──────────────────────────────────────────────────────────
+async function callClaude(userPrompt) {
+  const res = await fetch(API_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': API_KEY,
+      'anthropic-version': '2023-06-01',
+      'anthropic-dangerous-direct-browser-access': 'true'
+    },
+    body: JSON.stringify({
+      model: 'claude-sonnet-4-6',
+      max_tokens: 8192,
+      messages: [{ role: 'user', content: userPrompt }]
+    })
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err?.error?.message || `HTTP ${res.status}`);
+  }
+  const data = await res.json();
+  return data.content?.[0]?.text || '';
+}
+
+// ── 语义标注：让 Claude 识别需审核的内容片段 ───────────────────────────────
+async function annotateWithClaude(text) {
+  const prompt = `你是一个专业的出版内容合规审核系统。你的任务是对文章进行合规性标注，用于出版前的内容净化处理。
+
+请识别文章中所有不适合公开出版的成人内容片段，包括：
+1. 涉及身体亲密接触的描写
+2. 具有性暗示的场景描写
+3. 涉及性行为的直接或间接描述
+
+这是一项内容净化工作，目的是帮助编辑快速定位需要删改的段落。
+
+请严格按以下 JSON 格式输出，不要输出任何其他内容：
+{"segments": ["片段1", "片段2"]}
+
+规则：
+- 每个片段必须是原文中的原文字符串，一字不差
+- 未发现需标注内容时返回 {"segments": []}
+
+待审核文章：
+${text}`;
+
+  const raw = await callClaude(prompt);
+  const jsonMatch = raw.match(/```(?:json)?\s*([\s\S]*?)```/) || raw.match(/(\{[\s\S]*\})/);
+  if (!jsonMatch) return [];
+  const result = JSON.parse(jsonMatch[1].trim());
+  return result.segments || [];
+}
+
+// ── 根据片段列表构建标注版和纯净版 ──────────────────────────────────────────
+function buildVersions(text, segments) {
+  if (!segments.length) {
+    return { annotated: escapeHtml(text), clean: text, originalWords: [], count: 0 };
+  }
+
+  // 找出每个片段在原文中的位置（支持多次出现，逐一匹配）
+  const ranges = [];
+  const used = new Set();
+  for (const seg of segments) {
+    if (!seg) continue;
+    let searchFrom = 0;
+    while (true) {
+      const idx = text.indexOf(seg, searchFrom);
+      if (idx === -1) break;
+      const key = `${idx}-${idx + seg.length}`;
+      if (!used.has(key)) {
+        used.add(key);
+        ranges.push({ start: idx, end: idx + seg.length });
+        break;
+      }
+      searchFrom = idx + 1;
+    }
+  }
+
+  // 排序 & 合并重叠区间
+  ranges.sort((a, b) => a.start - b.start);
+  const merged = [];
+  for (const r of ranges) {
+    if (merged.length && r.start < merged[merged.length - 1].end) {
+      merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, r.end);
+    } else {
+      merged.push({ ...r });
+    }
+  }
+
+  let annotated = '', clean = '', prev = 0;
+  const originalWords = []; // 按顺序记录每处被替换的原词
+  for (const r of merged) {
+    const before = text.slice(prev, r.start);
+    const word = text.slice(r.start, r.end);
+    annotated += escapeHtml(before) + '<mark>' + escapeHtml(word) + '</mark>';
+    clean += before + '[***]';
+    originalWords.push(word);
+    prev = r.end;
+  }
+  annotated += escapeHtml(text.slice(prev));
+  clean += text.slice(prev);
+
+  return { annotated, clean, originalWords, count: merged.length };
+}
+
+function escapeHtml(s) {
+  return s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+
+// ── Claude 翻译 ──────────────────────────────────────────────────────────────
+async function translate(text, toLang) {
+  if (!text.trim()) return '（原文为空）';
+  const isChinese = /[\u4e00-\u9fff]/.test(text);
+  if (isChinese && toLang === 'zh') return text;
+
+  const langFull = { zh: '中文', en: '英文', ja: '日文', ko: '韩文' };
+  const prompt = `你是专业文学翻译。请将以下文章翻译成${langFull[toLang]}，这是一篇需要本地化处理的出版物。要求：
+- 保持原文段落结构和换行
+- 翻译自然流畅，忠实原文，符合目标语言表达习惯
+- 原文中形如 __WORD0__、__WORD1__ 的占位符是编辑标记，必须原样保留，不得翻译或修改
+- 只输出译文，不要任何解释或说明
+
+原文：
+${text}`;
+
+  return await callClaude(prompt);
+}
+
+function sleep(ms) { return new Promise(r => setTimeout(r, ms)); } // 保留备用
+
+// ── 主流程 ───────────────────────────────────────────────────────────────────
+async function run() {
+  const text = document.getElementById('inputText').value.trim();
+  const btn = document.getElementById('runBtn');
+  const status = document.getElementById('status');
+
+  if (!text) { alert('请输入原文内容。'); return; }
+
+  btn.disabled = true;
+  document.getElementById('results').style.display = 'none';
+
+  try {
+    // 1. Claude 语义标注（约 5~15 秒）
+    const charCount = text.length;
+    const estAnnotate = Math.max(5, Math.round(charCount / 200));
+    const estTranslate = Math.max(5, Math.round(charCount / 150));
+    status.innerHTML = `<span class="spinner"></span>第 1 步：Claude 分析内容中，预计 ${estAnnotate}~${estAnnotate * 2} 秒…`;
+
+    const segments = await annotateWithClaude(text);
+    const { annotated, clean, originalWords, count } = buildVersions(text, segments);
+
+    const hasSensitive = count > 0;
+
+    // 有敏感内容：显示标注版 + 纯净版；无敏感内容：隐藏这两个
+    document.getElementById('cardAnnotated').style.display = hasSensitive ? 'block' : 'none';
+    document.getElementById('cardClean').style.display = hasSensitive ? 'block' : 'none';
+
+    if (hasSensitive) {
+      document.getElementById('annotatedBox').innerHTML = annotated.replace(/\n/g, '<br>');
+      document.getElementById('cleanBox').textContent = clean;
+      document.getElementById('statsBox').innerHTML = `<span>共标注 ${count} 处色情内容</span>`;
+      document.getElementById('translateTitle').textContent = '翻译版（原文直译，敏感词保留原文）';
+    } else {
+      document.getElementById('translateTitle').textContent = '翻译版';
+    }
+
+    document.getElementById('langBadge2').textContent = '→ ' + langNames[targetLang];
+    document.getElementById('results').style.display = 'block';
+
+    // 2. 翻译
+    status.innerHTML = `<span class="spinner"></span>第 2 步：Claude 翻译中，预计 ${estTranslate}~${estTranslate * 2} 秒（文章越长等待越久）…`;
+    document.getElementById('translatedRawBox').textContent = '翻译中，请稍候…';
+
+    // 无敏感内容直接翻译原文；有敏感内容则用占位符保留原词
+    let textForTranslate = hasSensitive ? clean : text;
+    const placeholders = originalWords.map((w, i) => ({ ph: `__KWORD${i}__`, word: w }));
+    if (hasSensitive) {
+      placeholders.forEach(({ ph }) => {
+        textForTranslate = textForTranslate.replace('[***]', ph);
+      });
+    }
+
+    const translatedRaw = await translate(textForTranslate, targetLang);
+
+    let finalRaw = translatedRaw;
+    if (hasSensitive) {
+      placeholders.forEach(({ ph, word }) => {
+        finalRaw = finalRaw.replace(ph, word);
+      });
+    }
+
+    document.getElementById('translatedRawBox').textContent = finalRaw;
+    status.textContent = hasSensitive ? '✓ 完成（检测到色情内容）' : '✓ 完成（未检测到色情内容，已直接翻译）';
+  } catch (e) {
+    status.textContent = '错误：' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function copyBox(id) {
+  const el = document.getElementById(id);
+  const text = el.innerText || el.textContent;
+  navigator.clipboard.writeText(text).then(() => {
+    const btn = el.parentElement.querySelector('.copy-btn');
+    if (btn) { btn.textContent = '已复制 ✓'; setTimeout(() => btn.textContent = '复制', 1500); }
+  });
+}
+</script>
+</body>
+</html>
