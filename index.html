@@ -41,7 +41,17 @@
 </head>
 <body>
 <h1>📄 内容标注工具</h1>
-<p class="sub">Claude 语义标注 + Google Translate 翻译</p>
+<p class="sub">语义标注 + 翻译，支持任意 OpenAI 兼容接口</p>
+
+<div class="card">
+  <label>API 地址</label>
+  <input type="text" id="apiUrl" placeholder="https://api.anthropic.com/v1/messages 或其他兼容地址" style="width:100%;border:1px solid #ddd;border-radius:6px;padding:9px 12px;font-size:13px;outline:none;margin-bottom:10px;">
+  <label>API Key</label>
+  <input type="password" id="apiKeyInput" placeholder="sk-..." style="width:100%;border:1px solid #ddd;border-radius:6px;padding:9px 12px;font-size:13px;outline:none;margin-bottom:10px;">
+  <label>模型名称</label>
+  <input type="text" id="modelInput" placeholder="claude-sonnet-4-6" style="width:100%;border:1px solid #ddd;border-radius:6px;padding:9px 12px;font-size:13px;outline:none;">
+  <p class="tip">配置会保存在浏览器本地，下次打开自动填入。支持 Anthropic、OpenAI 及任何兼容接口。</p>
+</div>
 
 <div class="card">
   <label>翻译目标语言</label>
@@ -53,7 +63,7 @@
   </div>
   <label>输入原文</label>
   <textarea id="inputText" placeholder="粘贴需要处理的文章内容（中文或英文均可）…"></textarea>
-  <p class="tip">标注与翻译均由 Claude 完成，语义理解准确，可识别隐晦描写。直接双击打开使用，无需任何配置。</p>
+  <p class="tip">标注与翻译均由 AI 完成，语义理解准确，可识别隐晦描写。</p>
 </div>
 
 <div class="card">
@@ -95,7 +105,32 @@
 
 <script>
 const API_KEY = 'sk-ant-oat01-18cc50dd96d23f4d04d20a2e7ec010e3da5f19bb7b3a708dfb9fdee9e13aa587';
-const API_URL = 'https://api.anthropic.com/v1/messages';
+// ── 配置读取与保存 ────────────────────────────────────────────────────────────
+function loadConfig() {
+  const url = localStorage.getItem('ct_api_url') || '';
+  const key = localStorage.getItem('ct_api_key') || '';
+  const model = localStorage.getItem('ct_model') || 'claude-sonnet-4-6';
+  document.getElementById('apiUrl').value = url;
+  document.getElementById('apiKeyInput').value = key;
+  document.getElementById('modelInput').value = model;
+}
+
+function saveConfig() {
+  localStorage.setItem('ct_api_url', document.getElementById('apiUrl').value.trim());
+  localStorage.setItem('ct_api_key', document.getElementById('apiKeyInput').value.trim());
+  localStorage.setItem('ct_model', document.getElementById('modelInput').value.trim());
+}
+
+function getConfig() {
+  const url = document.getElementById('apiUrl').value.trim();
+  const key = document.getElementById('apiKeyInput').value.trim();
+  const model = document.getElementById('modelInput').value.trim() || 'claude-sonnet-4-6';
+  if (!url) throw new Error('请填写 API 地址');
+  if (!key) throw new Error('请填写 API Key');
+  return { url, key, model };
+}
+
+window.addEventListener('load', loadConfig);
 
 let targetLang = 'zh';
 const langNames = { zh: '中文', en: '英文', ja: '日文', ko: '韩文' };
@@ -107,28 +142,41 @@ function setLang(btn, lang) {
   targetLang = lang;
 }
 
-// ── 调用 Claude API ──────────────────────────────────────────────────────────
+// ── 调用 AI API（兼容 Anthropic 和 OpenAI 格式）────────────────────────────
 async function callClaude(userPrompt) {
-  const res = await fetch(API_URL, {
+  const { url, key, model } = getConfig();
+  saveConfig();
+
+  // 判断是 Anthropic 还是 OpenAI 格式（根据 URL 或 Key 前缀）
+  const isAnthropic = url.includes('anthropic.com') || key.startsWith('sk-ant');
+
+  const headers = { 'Content-Type': 'application/json' };
+  let body;
+
+  if (isAnthropic) {
+    headers['x-api-key'] = key;
+    headers['anthropic-version'] = '2023-06-01';
+    headers['anthropic-dangerous-direct-browser-access'] = 'true';
+    body = { model, max_tokens: 8192, messages: [{ role: 'user', content: userPrompt }] };
+  } else {
+    // OpenAI 兼容格式
+    headers['Authorization'] = `Bearer ${key}`;
+    body = { model, max_tokens: 8192, messages: [{ role: 'user', content: userPrompt }] };
+  }
+
+  const res = await fetch(url, {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'x-api-key': API_KEY,
-      'anthropic-version': '2023-06-01',
-      'anthropic-dangerous-direct-browser-access': 'true'
-    },
-    body: JSON.stringify({
-      model: 'claude-sonnet-4-6',
-      max_tokens: 8192,
-      messages: [{ role: 'user', content: userPrompt }]
-    })
+    headers,
+    body: JSON.stringify(body)
   });
+
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err?.error?.message || `HTTP ${res.status}`);
   }
   const data = await res.json();
-  return data.content?.[0]?.text || '';
+  // 兼容两种响应格式
+  return data.content?.[0]?.text || data.choices?.[0]?.message?.content || '';
 }
 
 // ── 语义标注：让 Claude 识别需审核的内容片段 ───────────────────────────────
