@@ -216,16 +216,22 @@ function escapeHtml(s) {
 }
 
 // ── Claude 翻译 ──────────────────────────────────────────────────────────────
-async function translate(text, toLang) {
+async function translate(text, toLang, keepWords = []) {
   if (!text.trim()) return '（原文为空）';
   const isChinese = /[\u4e00-\u9fff]/.test(text);
   if (isChinese && toLang === 'zh') return text;
 
   const langFull = { zh: '中文', en: '英文', ja: '日文', ko: '韩文' };
+
+  // 去重，过滤空字符串
+  const uniqueWords = [...new Set(keepWords.filter(w => w && w.trim()))];
+  const keepNote = uniqueWords.length > 0
+    ? `\n- 以下词语或短语必须保留原文英语，不得翻译：${uniqueWords.map(w => `"${w}"`).join('、')}`
+    : '';
+
   const prompt = `你是专业文学翻译。请将以下文章翻译成${langFull[toLang]}，这是一篇需要本地化处理的出版物。要求：
 - 保持原文段落结构和换行
-- 翻译自然流畅，忠实原文，符合目标语言表达习惯
-- 原文中形如 __WORD0__、__WORD1__ 的占位符是编辑标记，必须原样保留，不得翻译或修改
+- 翻译自然流畅，忠实原文，符合目标语言表达习惯${keepNote}
 - 只输出译文，不要任何解释或说明
 
 原文：
@@ -279,25 +285,9 @@ async function run() {
     status.innerHTML = `<span class="spinner"></span>第 2 步：Claude 翻译中，预计 ${estTranslate}~${estTranslate * 2} 秒（文章越长等待越久）…`;
     document.getElementById('translatedRawBox').textContent = '翻译中，请稍候…';
 
-    // 无敏感内容直接翻译原文；有敏感内容则用占位符保留原词
-    let textForTranslate = hasSensitive ? clean : text;
-    const placeholders = originalWords.map((w, i) => ({ ph: `__KWORD${i}__`, word: w }));
-    if (hasSensitive) {
-      placeholders.forEach(({ ph }) => {
-        textForTranslate = textForTranslate.replace('[***]', ph);
-      });
-    }
-
-    const translatedRaw = await translate(textForTranslate, targetLang);
-
-    let finalRaw = translatedRaw;
-    if (hasSensitive) {
-      placeholders.forEach(({ ph, word }) => {
-        finalRaw = finalRaw.replace(ph, word);
-      });
-    }
-
-    document.getElementById('translatedRawBox').textContent = finalRaw;
+    // 直接翻译原文，若有敏感词则在提示词中列出要保留的原词
+    const translatedRaw = await translate(text, targetLang, hasSensitive ? originalWords : []);
+    document.getElementById('translatedRawBox').textContent = translatedRaw;
     status.textContent = hasSensitive ? '✓ 完成（检测到色情内容）' : '✓ 完成（未检测到色情内容，已直接翻译）';
   } catch (e) {
     status.textContent = '错误：' + e.message;
